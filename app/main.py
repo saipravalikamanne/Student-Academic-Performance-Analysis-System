@@ -1,48 +1,92 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
 
-app=FastAPI()
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy.orm import Session
 
-class Student(BaseModel):
-    id: int
-    name: str
-    marks: int
+from app.database.session import get_db
+from app.models.student import Student as StudentModel
+from app.schemas.student import StudentCreate, StudentResponse
 
-students={}
+app = FastAPI()
+
 
 @app.get("/")
 def home():
-    return {"message":"welcome to Student Result Management System"}
+    return {"message": "Welcome to Student Academic Performance Analysis System"}
 
-@app.get("/student")
-def student():
+
+# GET: Retrieve all students
+@app.get("/students", response_model=list[StudentResponse])
+def get_students(db: Session = Depends(get_db)):
+    students = db.query(StudentModel).all()
     return students
 
-@app.post("/student")
-def add_student(student: Student):
-    students[student.id]=student.model_dump()
-    return{
-        "message":"student added successfully",
-        "student":students[student.id]
-        }
 
-@app.put("/student/{student_id}")
-def update_student(student_id: int, student: Student):
+# POST: Add a new student
+@app.post("/students", response_model=StudentResponse)
+def add_student(student: StudentCreate, db: Session = Depends(get_db)):
+
+    new_student = StudentModel(
+        id=student.id,
+        name=student.name,
+        marks=student.marks
+    )
+
+    db.add(new_student)
+    db.commit()
+    db.refresh(new_student)
+
+    return new_student
+
+
+# PUT: Update an existing student
+@app.put("/students/{student_id}", response_model=StudentResponse)
+def update_student(
+    student_id: int,
+    student: StudentCreate,
+    db: Session = Depends(get_db)
+):
     if student_id != student.id:
-        return {"message": "student id mismatch"}
-    if student_id in students:
-        students[student_id] = student.model_dump()
-        return {
-            "message": "student updated successfully",
-            "student": students[student_id]
-        }
-    else:
-        return {"message": "student not found"}
+        raise HTTPException(
+            status_code=400,
+            detail="Student ID mismatch"
+        )
 
-@app.delete("/student/{student_id}")
-def delete_student(student_id:int):
-    if student_id in students:
-        del students[student_id]
-        return{"message":"student deleted successfully"}
-    else:
-        return{"message":"student not found"}
+    existing_student = db.query(StudentModel).filter(
+        StudentModel.id == student_id
+    ).first()
+
+    if existing_student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    existing_student.name = student.name
+    existing_student.marks = student.marks
+
+    db.commit()
+    db.refresh(existing_student)
+
+    return existing_student
+
+
+# DELETE: Remove a student
+@app.delete("/students/{student_id}")
+def delete_student(
+    student_id: int,
+    db: Session = Depends(get_db)
+):
+    student = db.query(StudentModel).filter(
+        StudentModel.id == student_id
+    ).first()
+
+    if student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    db.delete(student)
+    db.commit()
+
+    return {"message": "Student deleted successfully"}
